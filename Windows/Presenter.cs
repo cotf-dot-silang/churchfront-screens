@@ -28,6 +28,7 @@ class Presenter : Window {
     }
     [STAThread] public static int Main(string[] args) {
         if(args.Contains("--test")) {
+            try {
             var p=new Presenter();
             p.editor.Text="Verse\r\nLine\r\n \r\nChorus\n\nEnd";
             p.Apply(); p.Move(1);
@@ -40,6 +41,7 @@ class Presenter : Window {
             if(ResponseText("{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Welcome\"}]}]}")!="Welcome")return 5;
             p.AppendDraft(p.bible[0]);if(p.Current!="Chorus"||Parse(p.editor.Text).Length!=4)return 6;
             return p.slides.Length==3 && p.Current=="Chorus" && Parse("").Length==0 ? 0 : 1;
+            } catch(Exception ex){File.WriteAllText(Path.Combine(Path.GetTempPath(),"Screens-test.log"),ex.ToString());return 9;}
         }
         return new Application().Run(new Presenter());
     }
@@ -117,9 +119,9 @@ class Presenter : Window {
     static string ResponseText(string raw){
         var obj=new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(raw);
         var text=new System.Text.StringBuilder();
-        foreach(System.Collections.Generic.Dictionary<string,object> item in (object[])obj["output"]){
+        foreach(System.Collections.Generic.Dictionary<string,object> item in (System.Collections.IEnumerable)obj["output"]){
             if((string)item["type"]!="message")continue;
-            foreach(System.Collections.Generic.Dictionary<string,object> part in (object[])item["content"])if((string)part["type"]=="output_text")text.AppendLine((string)part["text"]);
+            foreach(System.Collections.Generic.Dictionary<string,object> part in (System.Collections.IEnumerable)item["content"])if((string)part["type"]=="output_text")text.AppendLine((string)part["text"]);
         }
         if(text.Length==0)throw new InvalidDataException("No draft returned. Try a different request.");
         return text.ToString().Trim();
