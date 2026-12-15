@@ -1,10 +1,11 @@
-name: Windows preview
+name: COTF Screens for Windows
 on:
   push:
     branches: [windows-port]
     paths: ['Windows/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   package:
     runs-on: windows-2022
@@ -16,10 +17,24 @@ jobs:
       - name: Compile and check playlist
         shell: pwsh
         run: |
+          Add-Type -AssemblyName System.Drawing
+          $image = [System.Drawing.Bitmap]::new(64,64)
+          $g = [System.Drawing.Graphics]::FromImage($image)
+          $g.Clear([System.Drawing.Color]::FromArgb(15,27,48))
+          $mint = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(70,225,199))
+          $g.DrawRectangle([System.Drawing.Pen]::new($mint,4),6,10,52,38)
+          $g.FillRectangle($mint,20,54,24,4)
+          $g.FillRectangle([System.Drawing.Brushes]::White,29,17,6,24)
+          $g.FillRectangle([System.Drawing.Brushes]::White,21,24,22,6)
+          $stream = [IO.File]::Create("$pwd\COTF.ico")
+          [System.Drawing.Icon]::FromHandle($image.GetHicon()).Save($stream)
+          $stream.Dispose()
+          $g.Dispose()
+          $image.Dispose()
           $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-          & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /out:Screens.exe "/lib:$fx\WPF" /r:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Xml.dll,System.Web.Extensions.dll Windows\Presenter.cs
+          & "$fx\csc.exe" /nologo /win32icon:COTF.ico /target:winexe /platform:x64 /out:COTFScreens.exe "/lib:$fx\WPF" /r:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Xml.dll,System.Web.Extensions.dll Windows\Presenter.cs
           if ($LASTEXITCODE) { throw 'C# build failed' }
-          if ((Start-Process .\Screens.exe --test -Wait -PassThru).ExitCode) { throw 'Slide test failed' }
+          if ((Start-Process .\COTFScreens.exe --test -Wait -PassThru).ExitCode) { throw 'Slide test failed' }
       - name: Package x64 MSI
         shell: pwsh
         run: |
@@ -27,15 +42,17 @@ jobs:
           if ($LASTEXITCODE) { throw 'WiX setup failed' }
           @'
           <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-            <Package Name="Screens Community Preview" Manufacturer="COTF Silang" Version="0.2.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
+            <Package Name="COTF Screens" Manufacturer="COTF Silang" Version="0.3.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
               <MajorUpgrade DowngradeErrorMessage="A newer version is installed." />
+              <Icon Id="Brand.ico" SourceFile="COTF.ico"/>
+              <Property Id="ARPPRODUCTICON" Value="Brand.ico"/>
               <MediaTemplate EmbedCab="yes"/>
               <StandardDirectory Id="ProgramMenuFolder"/>
               <StandardDirectory Id="ProgramFiles64Folder">
-                <Directory Id="INSTALLFOLDER" Name="Screens Community Preview">
-                  <Component Id="App" Guid="3C450262-5454-421C-8CE4-7F35B4EA87D0">
-                    <File Id="Exe" Source="Screens.exe" KeyPath="yes">
-                      <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="Screens Community Preview" WorkingDirectory="INSTALLFOLDER" Advertise="yes"/>
+                <Directory Id="INSTALLFOLDER" Name="COTF Screens">
+                  <Component Id="App" Guid="876F2A91-5454-421C-8CE4-7F35B4EA87D0">
+                    <File Id="Exe" Source="COTFScreens.exe" KeyPath="yes">
+                      <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="COTF Screens" WorkingDirectory="INSTALLFOLDER" Advertise="yes"/>
                     </File>
                   </Component>
                 </Directory>
@@ -44,23 +61,37 @@ jobs:
             </Package>
           </Wix>
           '@ | Set-Content setup.wxs
-          .\tools-msi\wix.exe build -arch x64 setup.wxs -o Screens-x64.msi
+          .\tools-msi\wix.exe build -arch x64 setup.wxs -o COTF-Screens-x64.msi
           if ($LASTEXITCODE) { throw 'Packaging failed' }
+      - name: Retrieve previous preview for rebrand upgrade test
+        if: contains(github.event.head_commit.message, '[upgrade-test]')
+        uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49494644639
+          name: Screens-Windows-x64
+          path: previous
       - name: Install, run and uninstall
         shell: pwsh
         run: |
-          $exe = "$env:ProgramFiles\Screens Community Preview\Screens.exe"
+          $exe = "$env:ProgramFiles\COTF Screens\COTFScreens.exe"
           function RunMsi($mode) {
-            $p = Start-Process msiexec.exe -ArgumentList "$mode Screens-x64.msi /qn /norestart /l*v install.log" -Wait -PassThru
+            $p = Start-Process msiexec.exe -ArgumentList "$mode COTF-Screens-x64.msi /qn /norestart /l*v install.log" -Wait -PassThru
             if ($p.ExitCode) { Get-Content install.log -Tail 80; throw "MSI $($p.ExitCode)" }
           }
+          $old = "$env:ProgramFiles\Screens Community Preview\Screens.exe"
+          if (Test-Path previous\Screens-x64.msi) {
+            $prior = Start-Process msiexec.exe -ArgumentList '/i previous\Screens-x64.msi /qn /norestart' -Wait -PassThru
+            if ($prior.ExitCode -or !(Test-Path $old)) { throw 'Prior install failed' }
+          }
           RunMsi '/i'
+          if (Test-Path $old) { throw 'Old preview still installed' }
           if ((Start-Process -FilePath $exe -ArgumentList '--test' -Wait -PassThru).ExitCode) { throw 'Installed test failed' }
           RunMsi '/x'
           if (Test-Path $exe) { throw 'Uninstall failed' }
-          Get-FileHash Screens-x64.msi
+          Get-FileHash COTF-Screens-x64.msi
       - uses: actions/upload-artifact@v5
         with:
-          name: Screens-Windows-x64
-          path: Screens-x64.msi
+          name: COTF-Screens-Windows-x64
+          path: COTF-Screens-x64.msi
           if-no-files-found: error
