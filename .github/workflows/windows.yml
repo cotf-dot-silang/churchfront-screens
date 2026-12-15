@@ -10,14 +10,14 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Compile and check playlist
         shell: pwsh
         run: |
           $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-          & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /out:Screens.exe "/lib:$fx\WPF" /r:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Windows.Forms.dll,System.Drawing.dll Windows\Presenter.cs
+          & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /out:Screens.exe "/lib:$fx\WPF" /r:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Xml.dll,System.Web.Extensions.dll Windows\Presenter.cs
           if ($LASTEXITCODE) { throw 'C# build failed' }
           if ((Start-Process .\Screens.exe --test -Wait -PassThru).ExitCode) { throw 'Slide test failed' }
       - name: Package x64 MSI
@@ -27,7 +27,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'WiX setup failed' }
           @'
           <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-            <Package Name="Screens Community Preview" Manufacturer="COTF Silang" Version="0.1.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
+            <Package Name="Screens Community Preview" Manufacturer="COTF Silang" Version="0.2.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
               <MajorUpgrade DowngradeErrorMessage="A newer version is installed." />
               <MediaTemplate EmbedCab="yes"/>
               <StandardDirectory Id="ProgramMenuFolder"/>
@@ -59,7 +59,7 @@ jobs:
           RunMsi '/x'
           if (Test-Path $exe) { throw 'Uninstall failed' }
           Get-FileHash Screens-x64.msi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Screens-Windows-x64
           path: Screens-x64.msi
