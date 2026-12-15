@@ -12,6 +12,10 @@ using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using Screen = System.Windows.Forms.Screen;
 
+[assembly: System.Reflection.AssemblyTitle("COTF Screens")]
+[assembly: System.Reflection.AssemblyProduct("COTF Screens")]
+[assembly: System.Reflection.AssemblyCompany("COTF Silang")]
+[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
 class Presenter : Window {
     TextBox editor = new TextBox {AcceptsReturn=true,TextWrapping=TextWrapping.Wrap, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FontSize=19,Padding=new Thickness(12)};
     ListBox list = new ListBox {FontSize=17, Margin=new Thickness(8)};
@@ -29,7 +33,7 @@ class Presenter : Window {
     [STAThread] public static int Main(string[] args) {
         if(args.Contains("--test")) {
             try {
-            var p=new Presenter();
+            var p=new Presenter();if(!p.Title.StartsWith("COTF Screens"))return 10;
             p.editor.Text="Verse\r\nLine\r\n \r\nChorus\n\nEnd";
             p.Apply(); p.Move(1);
             var sample="<XMLBIBLE><BIBLEBOOK bname='Juan'><CHAPTER cnumber='3'><VERS vnumber='16'>Test <STYLE>text</STYLE><NOTE>skip</NOTE><BR/>here</VERS><VERS vnumber='17'>Next</VERS></CHAPTER></BIBLEBOOK></XMLBIBLE>";
@@ -76,7 +80,7 @@ class Presenter : Window {
     }
     Window PanelWindow(string title,out DockPanel panel){
         panel=new DockPanel{Margin=new Thickness(16)};
-        return new Window{Title=title,Owner=this,Width=720,Height=540,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=panel};
+        return new Window{Title="COTF Screens  •  "+title,Owner=this,Width=720,Height=540,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=panel};
     }
     T Place<T>(DockPanel panel,T element,Dock side) where T:FrameworkElement{
         element.Margin=new Thickness(4);DockPanel.SetDock(element,side);panel.Children.Add(element);return element;
@@ -105,7 +109,7 @@ class Presenter : Window {
             string path=d.FileName;
             try{
                 var data=await System.Threading.Tasks.Task.Run(()=>{using(var f=File.OpenRead(path))return ReadBible(f);});
-                bible=data;search.Clear();w.Title="Bible  /  "+Path.GetFileName(path);
+                bible=data;search.Clear();w.Title="COTF Screens  •  Bible  /  "+Path.GetFileName(path);
             }catch(Exception ex){MessageBox.Show(ex.Message);}
             finally{load.IsEnabled=true;add.IsEnabled=true;refresh();}
         };
@@ -191,7 +195,7 @@ class Presenter : Window {
             grid.Children.Add(video);
         }
         grid.Children.Add(new Viewbox {Child=label,Margin=new Thickness(36)});
-        var w=new Window {Title=audience?"Audience":"Stage",Background=Brushes.Black,Content=grid,Width=640,Height=360,ShowActivated=false};
+        var w=new Window {Title=audience?"COTF Screens  •  Audience":"COTF Screens  •  Stage",Background=Brushes.Black,Content=grid,Width=640,Height=360,ShowActivated=false};
         if(external){
             var t=PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice;
             w.WindowStyle=WindowStyle.None; w.ResizeMode=ResizeMode.NoResize;
@@ -215,7 +219,7 @@ class Presenter : Window {
             default:return;
         } e.Handled=true;
     }
-    bool Discard(){return !dirty || MessageBox.Show("Discard unsaved edits?","Screens",MessageBoxButton.YesNo)==MessageBoxResult.Yes;}
+    bool Discard(){return !dirty || MessageBox.Show("Discard unsaved edits?","COTF Screens",MessageBoxButton.YesNo)==MessageBoxResult.Yes;}
     void Open(){
         var d=new OpenFileDialog {Filter="Text playlists|*.txt|All files|*.*",Multiselect=true};
         if(d.ShowDialog()!=true || !Discard())return;
@@ -234,13 +238,21 @@ class Presenter : Window {
     WrapPanel tools=new WrapPanel();
     void Add(string name,Action a){
         var b=new Button {Content=name,Padding=new Thickness(12,8,12,8),Margin=new Thickness(3)};
+        b.Background=new SolidColorBrush(name=="Go live"?Color.FromRgb(70,225,199):name=="Stop"?Color.FromRgb(255,176,164):Color.FromRgb(37,54,80));
+        b.Foreground=name=="Go live"||name=="Stop"?Brushes.Black:Brushes.White;
+        b.BorderThickness=new Thickness(0);b.FontWeight=FontWeights.SemiBold;
         b.Click+=(s,e)=>{try{a();}catch(Exception ex){MessageBox.Show(ex.Message);}};
         tools.Children.Add(b);
     }
     Presenter(){
-        Title="Screens for Windows   /   Community preview 0.2";Width=1100;Height=700;
-        Background=new SolidColorBrush(Color.FromRgb(18,28,49));
+        Title="COTF Screens  •  Worship Presentation";Width=1100;Height=700;
+        Background=new SolidColorBrush(Color.FromRgb(15,27,48));
         var root=new DockPanel {Margin=new Thickness(14)}; Content=root;
+        var mint=new SolidColorBrush(Color.FromRgb(70,225,199));
+        var header=Place(root,new DockPanel{LastChildFill=false},Dock.Top);
+        Place(header,new TextBlock{Text="COTF",FontSize=27,FontWeight=FontWeights.Bold,Foreground=mint},Dock.Left);
+        Place(header,new TextBlock{Text="Screens",FontSize=27,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White},Dock.Left);
+        Place(header,new TextBlock{Text="WORSHIP PRESENTATION     /     PREVIEW 0.3",Foreground=Brushes.LightBlue,VerticalAlignment=VerticalAlignment.Center},Dock.Right);
         DockPanel.SetDock(tools,Dock.Top);root.Children.Add(tools);
         DockPanel.SetDock(status,Dock.Bottom);root.Children.Add(status);
         var hint=new TextBlock {Text="Separate slides with a blank line. Apply rebuilds the playlist from slide 1. Selecting a slide changes live output.",Foreground=Brushes.LightBlue,Margin=new Thickness(10)};
