@@ -21,9 +21,9 @@ jobs:
           $image = [System.Drawing.Bitmap]::new(64,64)
           $g = [System.Drawing.Graphics]::FromImage($image)
           $g.Clear([System.Drawing.Color]::FromArgb(15,27,48))
-          $mint = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(70,225,199))
-          $g.DrawRectangle([System.Drawing.Pen]::new($mint,4),6,10,52,38)
-          $g.FillRectangle($mint,20,54,24,4)
+          $gold = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(149,110,43))
+          $g.DrawRectangle([System.Drawing.Pen]::new($gold,4),6,10,52,38)
+          $g.FillRectangle($gold,20,54,24,4)
           $g.FillRectangle([System.Drawing.Brushes]::White,29,17,6,24)
           $g.FillRectangle([System.Drawing.Brushes]::White,21,24,22,6)
           $stream = [IO.File]::Create("$pwd\COTF.ico")
@@ -39,8 +39,6 @@ jobs:
         shell: pwsh
         run: |
           if ((Start-Process .\COTFScreens.exe --render -Wait -PassThru).ExitCode) { throw 'Render failed' }
-          $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/preview.jpg"))
-          for ($i=0; $i -lt $data.Length; $i+=5000) { Write-Output ("VIEW"+$data.Substring($i,[Math]::Min(5000,$data.Length-$i))) }
       - name: Package x64 MSI
         shell: pwsh
         run: |
@@ -48,7 +46,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'WiX setup failed' }
           @'
           <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-            <Package Name="COTF Screens" Manufacturer="COTF Silang" Version="0.4.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
+            <Package Name="COTF Screens" Manufacturer="COTF Silang" Version="0.5.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
               <MajorUpgrade DowngradeErrorMessage="A newer version is installed." />
               <Icon Id="Brand.ico" SourceFile="COTF.ico"/>
               <Property Id="ARPPRODUCTICON" Value="Brand.ico"/>
@@ -96,7 +94,7 @@ jobs:
           RunMsi '/x'
           if (Test-Path $exe) { throw 'Uninstall failed' }
           Get-FileHash COTF-Screens-x64.msi
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: COTF-Screens-Windows-x64
           path: |
