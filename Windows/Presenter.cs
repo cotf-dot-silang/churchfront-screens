@@ -36,7 +36,7 @@ class Presenter : Window {
             try {
             var p=new Presenter();if(!p.Title.StartsWith("COTF Screens"))return 10;
             p.editor.Text="Verse\r\nLine\r\n \r\nChorus\n\nEnd";
-            p.Apply(); p.Move(1);
+            p.Apply(); p.Move(1);p.Switch(true);p.Switch(false);
             var sample="<XMLBIBLE><BIBLEBOOK bname='Juan'><CHAPTER cnumber='3'><VERS vnumber='16'>Test <STYLE>text</STYLE><NOTE>skip</NOTE><BR/>here</VERS><VERS vnumber='17'>Next</VERS></CHAPTER></BIBLEBOOK></XMLBIBLE>";
             Func<string,string[]> read=x=>ReadBible(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(x)));
             p.bible=read(sample);
@@ -131,14 +131,14 @@ class Presenter : Window {
         }
     }
     void Apply(){
-        dirtyLabel.Text="Order updated";slides=Parse(editor.Text);
+        dirtyLabel.Text="Order updated";if(output!=null)airIndex=-1;slides=Parse(editor.Text);
         list.ItemsSource=slides.Select((s,i)=>(i+1).ToString("00")+"   "+s.Split('\n')[0].Trim()).ToArray();
         list.SelectedIndex=slides.Length>0?0:-1;
         Render();
     }
     void Move(int d){
         if(slides.Length==0)return;
-        list.SelectedIndex=Math.Max(0,Math.Min(slides.Length-1,list.SelectedIndex+d));
+        list.SelectedIndex=Math.Max(0,Math.Min(slides.Length-1,(output!=null&&airIndex>=0?airIndex:list.SelectedIndex)+d));
         list.ScrollIntoView(list.SelectedItem);if(output!=null){onAir=Current;airIndex=list.SelectedIndex;Render();}
     }
     Window Display(int index,out TextBlock label,bool audience) {
@@ -195,7 +195,7 @@ class Presenter : Window {
     }
     string onAir="";
     int airIndex=-1;
-    TextBlock cue=Label("",23),program=Label("",17),nextCue=Label("",15),counter=Label("",12),flag=Label("",12),dirtyLabel=Label("",12);
+    TextBlock cue=Label("",23),program=Label("",27),nextCue=Label("",27),counter=Label("",12),flag=Label("",12),dirtyLabel=Label("",12);
     DockPanel editPane=new DockPanel(), scripture=new DockPanel();
     Button editTab,bibleTab;
     static Brush Ink(string hex){return (Brush)new BrushConverter().ConvertFromString("#"+hex);}
@@ -351,7 +351,7 @@ class Presenter : Window {
         var moves=Row(right,2);Btn(moves,"‹   Previous",()=>Move(-1));Btn(moves,"Next   ›",()=>Move(1));
         var controls=Row(right,2,Dock.Bottom);Btn(controls,"Blackout",()=>{if(output!=null){blank=!blank;Render();}});Btn(controls,"Stop",Stop,"733D4B");
         var outputTools=Row(right,2,Dock.Bottom);Btn(outputTools,"Stage",Stage);Btn(outputTools,"Video",BackgroundVideo);
-        Place(right,Label("UP NEXT",12,"9EAFC6"),Dock.Top);right.Children.Add(Monitor(nextCue,92));
+        Place(right,Label("UP NEXT",12,"9EAFC6"),Dock.Top);Place(right,Monitor(nextCue,103),Dock.Top);right.Children.Add(new Border());
         editor.Text="Welcome\nSunday worship\n\nOpening prayer\n\nPraise & worship\n\nScripture reading\n\nMessage\n\nClosing prayer";
         editor.TextChanged+=(s,e)=>{dirty=true;dirtyLabel.Text="Draft changed";};
         list.SelectionChanged+=(s,e)=>Render();PreviewKeyDown+=Keys;
