@@ -15,7 +15,7 @@ using Screen = System.Windows.Forms.Screen;
 [assembly: System.Reflection.AssemblyTitle("COTF Screens")]
 [assembly: System.Reflection.AssemblyProduct("COTF Screens")]
 [assembly: System.Reflection.AssemblyCompany("COTF Silang")]
-[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
 class Presenter : Window {
     TextBox editor = new TextBox {AcceptsReturn=true,TextWrapping=TextWrapping.Wrap, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FontSize=19,Padding=new Thickness(12)};
     ListBox list = new ListBox {FontSize=17, Margin=new Thickness(8)};
@@ -39,7 +39,20 @@ class Presenter : Window {
             p.Apply(); p.Move(1);p.Switch(true);p.Switch(false);
             var sample="<XMLBIBLE><BIBLEBOOK bname='Juan'><CHAPTER cnumber='3'><VERS vnumber='16'>Test <STYLE>text</STYLE><NOTE>skip</NOTE><BR/>here</VERS><VERS vnumber='17'>Next</VERS></CHAPTER></BIBLEBOOK></XMLBIBLE>";
             Func<string,string[]> read=x=>ReadBible(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(x)));
-            p.bible=read(sample);
+                        if(Lyrics("[Verse 1]\n[G]One\nTwo\n\n[Chorus]\nThree").Replace("\r","")!="One\nTwo\n\nThree")return 11;
+            string big=Path.GetTempFileName();
+            try{
+                using(var writer=new StreamWriter(big)){
+                    writer.Write("<XMLBIBLE>");
+                    var block=new string(' ',65536);
+                    for(int k=0;k<1024;k++)writer.Write("<!--"+block+"-->");
+                    writer.Write(sample.Substring(10));
+                }
+                using(var f=File.OpenRead(big))if(ReadBible(f).Length!=2)return 12;
+                File.WriteAllText(big,"<song><lyrics><verse name='v1'><lines>Hello<br/>world</lines></verse></lyrics></song>");
+                if(ReadSong(big)!="Hello\r\nworld")return 13;
+            }finally{File.Delete(big);}
+p.bible=read(sample);
             if(p.bible.Length!=2||p.bible[0]!="Juan 3:16\r\nTest text here")return 2;
             try{p.bible=read("<broken>");return 3;}catch(XmlException){}
             if(p.bible.Length!=2)return 4;
@@ -53,26 +66,145 @@ class Presenter : Window {
     string Current {get{return list.SelectedIndex<0?"":slides[list.SelectedIndex];}}
     string[] bible = new string[0];
     static string[] ReadBible(Stream stream) {
-        var xml=new XmlDocument {XmlResolver=null};
-        using(var reader=XmlReader.Create(stream,new XmlReaderSettings {
-            DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=64000000
-        })) xml.Load(reader);
-        if(xml.DocumentElement.LocalName!="XMLBIBLE") throw new InvalidDataException("Expected a Zefania XMLBIBLE document.");
         var rows=new System.Collections.Generic.List<string>();
-        foreach(XmlElement book in xml.DocumentElement.SelectNodes("*[local-name()='BIBLEBOOK']")){
-            string name=new[]{"bname","bsname","bnumber"}.Select(k=>book.GetAttribute(k)).FirstOrDefault(s=>!string.IsNullOrWhiteSpace(s));
-            foreach(XmlElement ch in book.SelectNodes("*[local-name()='CHAPTER']"))
-            foreach(XmlElement v in ch.SelectNodes("*[local-name()='VERS']")){
-                foreach(XmlNode n in v.SelectNodes(".//*[local-name()='NOTE' or local-name()='XREF' or local-name()='BR']"))
-                    n.ParentNode.ReplaceChild(xml.CreateTextNode(n.LocalName=="BR"?" ":""),n);
-                string verse=Regex.Replace(v.InnerText,@"\s+"," ").Trim();
-                if(verse.Length==0)continue;
-                if(name==null||!ch.HasAttribute("cnumber")||!v.HasAttribute("vnumber"))throw new InvalidDataException("Missing verse reference.");
-                rows.Add(name+" "+ch.GetAttribute("cnumber")+":"+v.GetAttribute("vnumber")+"\r\n"+verse);
+        using(var r=XmlReader.Create(stream,new XmlReaderSettings{XmlResolver=null,DtdProcessing=DtdProcessing.Prohibit,MaxCharactersInDocument=0})){
+            if(r.MoveToContent()!=XmlNodeType.Element||r.LocalName!="XMLBIBLE")throw new InvalidDataException("Expected a Zefania XMLBIBLE file.");
+            string book=null,ch=null;
+            while(r.Read()){
+                if(r.NodeType==XmlNodeType.EndElement){
+                    if(r.LocalName=="CHAPTER")ch=null;
+                    if(r.LocalName=="BIBLEBOOK")book=null;
+                }
+                if(r.NodeType!=XmlNodeType.Element)continue;
+                if(r.LocalName=="BIBLEBOOK"){
+                    book=new[]{"bname","bsname","bnumber"}.Select(k=>r.GetAttribute(k)).FirstOrDefault(s=>!string.IsNullOrWhiteSpace(s));ch=null;
+                }else if(r.LocalName=="CHAPTER")ch=r.GetAttribute("cnumber");
+                else if(r.LocalName=="VERS"){
+                    string number=r.GetAttribute("vnumber");
+                    if(book==null||string.IsNullOrWhiteSpace(ch)||string.IsNullOrWhiteSpace(number))throw new InvalidDataException("Missing verse reference.");
+                    var text=new System.Text.StringBuilder();
+                    using(var verse=r.ReadSubtree()){
+                        while(verse.Read()){
+                            if(verse.NodeType==XmlNodeType.Element){
+                                if(verse.LocalName=="NOTE"||verse.LocalName=="XREF"){
+                                    using(var skip=verse.ReadSubtree()){}
+                                }else if(verse.LocalName=="BR")text.Append(' ');
+                            }else if(verse.NodeType==XmlNodeType.Text||verse.NodeType==XmlNodeType.CDATA||verse.NodeType==XmlNodeType.Whitespace||verse.NodeType==XmlNodeType.SignificantWhitespace)text.Append(verse.Value);
+                        }
+                    }
+                    var value=Regex.Replace(text.ToString(),@"\s+"," ").Trim();
+                    if(value.Length>0)rows.Add(book.Trim()+" "+ch+":"+number+"\r\n"+value);
+                }
             }
         }
-        if(rows.Count==0)throw new InvalidDataException("No Zefania verses were found.");
+        if(rows.Count==0)throw new InvalidDataException("No Zefania verses found.");
         return rows.ToArray();
+    }
+    DockPanel songs=new DockPanel(),showPane=new DockPanel();
+    Button songTab,showTab;
+    static string LibraryRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"COTF Screens","Songs");
+    TextBox songTitle=new TextBox(),words=new TextBox();
+
+    bool songDirty;
+    bool LeaveSong(){return !songDirty||MessageBox.Show("Discard unsaved changes to this song?","COTF Screens",MessageBoxButton.YesNo)==MessageBoxResult.Yes;}
+    static string Lyrics(string source){
+        var parts=source.Replace("\r","").Split('\n').Select(s=>s.Trim()).ToArray();
+        var clean=new System.Collections.Generic.List<string>();
+        foreach(var line in parts){
+            if(Regex.IsMatch(line,@"^\{.*\}$|^\[(verse|chorus|bridge|intro|outro|tag|pre-?chorus|ending)[^\]]*\]$|^(Verse|Chorus|Bridge|Pre-?Chorus|Intro|Outro|Tag)(\s+\d+)?:?$",RegexOptions.IgnoreCase)){clean.Add("");continue;}
+            clean.Add(Regex.Replace(line,@"\[[A-G][a-gA-G0-9#b/+()°Δø\-]*[a-z0-9#/]*\]",""));
+        }
+        return string.Join("\r\n\r\n",Parse(string.Join("\r\n",clean)));
+    }
+    static string ReadSong(string path){
+        if(!path.EndsWith(".xml",StringComparison.OrdinalIgnoreCase))return File.ReadAllText(path);
+        var doc=new XmlDocument{XmlResolver=null};
+        using(var r=XmlReader.Create(path,new XmlReaderSettings{XmlResolver=null,DtdProcessing=DtdProcessing.Prohibit}))doc.Load(r);
+        var groups=new System.Collections.Generic.List<string>();
+        foreach(XmlElement v in doc.SelectNodes("//*[local-name()='verse']")){
+            var lines=new System.Collections.Generic.List<string>();
+            foreach(XmlElement l in v.SelectNodes("*[local-name()='lines']")){
+                foreach(XmlElement br in l.SelectNodes(".//*[local-name()='br']"))br.ParentNode.ReplaceChild(doc.CreateTextNode("\r\n"),br);
+                foreach(XmlElement c in l.SelectNodes(".//*[local-name()='chord']"))c.ParentNode.ReplaceChild(doc.CreateTextNode("["+c.GetAttribute("name")+"]"),c);
+                lines.Add(l.InnerText.Trim());
+            }
+            if(lines.Count>0)groups.Add(string.Join("\r\n",lines));
+        }
+        if(groups.Count==0)throw new InvalidDataException("No OpenLyrics verses found.");
+        return string.Join("\r\n\r\n",groups);
+    }
+    void Songs(){
+        var actions=Row(songs,3);
+        var title=Place(songs,songTitle,Dock.Top);title.Padding=new Thickness(7);title.ToolTip="Song title";
+        Place(songs,Label("Blank line = new slide. Inline chords such as [G] stay in the song file.",11,"E8C887"),Dock.Top);
+        var body=new Grid();songs.Children.Add(body);
+        body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(35,GridUnitType.Star)});
+        body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(65,GridUnitType.Star)});
+        var sidebar=new DockPanel();body.Children.Add(sidebar);
+        var filter=Place(sidebar,new TextBox{Padding=new Thickness(6),ToolTip="Search titles"},Dock.Top);
+        var library=new ListBox{DisplayMemberPath="Name"};sidebar.Children.Add(library);
+        var right=new DockPanel();Grid.SetColumn(right,1);body.Children.Add(right);
+        var bottom=Row(right,1,Dock.Bottom);
+        words.Padding=new Thickness(9);words.FontSize=16;words.AcceptsReturn=true;words.TextWrapping=TextWrapping.Wrap;words.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+        right.Children.Add(words);
+        Action refresh=()=>{
+            library.ItemsSource=Directory.Exists(LibraryRoot)?new DirectoryInfo(LibraryRoot).GetFiles("*.txt").Where(f=>f.Name.IndexOf(filter.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).OrderBy(f=>f.Name).ToArray():null;
+        };
+        Action<string,string,string> set=(name,bodyText,path)=>{title.Text=name;words.Text=bodyText;songDirty=path==null&&bodyText.Length>0;};
+        filter.TextChanged+=(s,e)=>refresh();
+        title.TextChanged+=(s,e)=>songDirty=true;words.TextChanged+=(s,e)=>songDirty=true;
+        library.SelectionChanged+=(s,e)=>{
+            var f=library.SelectedItem as FileInfo;if(f==null)return;
+            if(!LeaveSong()){library.SelectedIndex=-1;return;}
+            try{set(Path.GetFileNameWithoutExtension(f.Name),File.ReadAllText(f.FullName),f.FullName);}catch(Exception x){MessageBox.Show(x.Message);}
+        };
+        Btn(actions,"New song",()=>{if(LeaveSong()){library.SelectedIndex=-1;set("","",null);title.Focus();}});
+        Btn(actions,"Import song",()=>{
+            var d=new OpenFileDialog{Filter="Lyrics, ChordPro or OpenLyrics|*.txt;*.cho;*.chordpro;*.pro;*.xml"};
+            if(d.ShowDialog(this)!=true||!LeaveSong())return;
+            string data=ReadSong(d.FileName);library.SelectedIndex=-1;set(Path.GetFileNameWithoutExtension(d.FileName),data,null);
+        });
+        Btn(actions,"Save song",()=>{
+            string n=title.Text.Trim();
+            if(n.Length==0||n.IndexOfAny(Path.GetInvalidFileNameChars())>=0||string.IsNullOrWhiteSpace(words.Text)){MessageBox.Show("Enter a valid song title and lyrics.");return;}
+            Directory.CreateDirectory(LibraryRoot);
+            string path=Path.Combine(LibraryRoot,n+".txt");
+            if(File.Exists(path)&&MessageBox.Show("Replace "+n+" in this library?","COTF Screens",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            File.WriteAllText(path,words.Text);songDirty=false;refresh();
+        });
+        Btn(bottom,"Add lyrics to draft",()=>{string lyrics=Lyrics(words.Text);if(lyrics.Length>0){AppendDraft(lyrics);Switch(false);}},"956E2B");
+        refresh();
+    }
+    Brush picture=Brushes.Black;
+    DateTime? deadline;
+    TextBox stageMemo=new TextBox();
+    string StageClock(){
+        var left=deadline.HasValue?deadline.Value-DateTime.Now:TimeSpan.Zero;
+        return DateTime.Now.ToString("h:mm tt")+(deadline.HasValue?"     "+(left.TotalSeconds>0?((int)left.TotalMinutes).ToString("00")+":"+left.Seconds.ToString("00"):"TIME"):"");
+    }
+    void ShowTools(){
+        Place(showPane,Label("Stage monitor   /   F7",17),Dock.Top);
+        var timer=Row(showPane,4);
+        var minutes=new TextBox{Text="10",Padding=new Thickness(7),ToolTip="Minutes"};timer.Children.Add(minutes);
+        Btn(timer,"Start timer",()=>{int m;if(int.TryParse(minutes.Text,out m)&&m>0&&m<=1440)deadline=DateTime.Now.AddMinutes(m);else MessageBox.Show("Enter 1 to 1440 minutes.");});
+        Btn(timer,"Reset",()=>deadline=null);Btn(timer,"Stage",Stage);
+        var clock=Place(showPane,Label(StageClock(),22,"E8C887"),Dock.Top);
+        Place(showPane,Label("Private stage notes",14),Dock.Top);
+        stageMemo.Height=74;stageMemo.AcceptsReturn=true;stageMemo.TextWrapping=TextWrapping.Wrap;
+        Place(showPane,stageMemo,Dock.Top);
+        Place(showPane,Label("Audience background",14),Dock.Top);
+        var media=Row(showPane,3);
+        Btn(media,"Picture",()=>{
+            if(output==null){MessageBox.Show("Start output with F5 first.");return;}
+            var d=new OpenFileDialog{Filter="Pictures|*.jpg;*.jpeg;*.png;*.bmp"};
+            if(d.ShowDialog(this)!=true)return;
+            var img=new System.Windows.Media.Imaging.BitmapImage();img.BeginInit();img.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;img.UriSource=new Uri(d.FileName);img.EndInit();
+            video.Close();picture=new ImageBrush(img){Stretch=Stretch.UniformToFill};Render();
+        });
+        Btn(media,"Video",BackgroundVideo);
+        Btn(media,"Clear",()=>{if(output!=null){video.Close();picture=Brushes.Black;Render();}});
+        var tick=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+        tick.Tick+=(s,e)=>{clock.Text=StageClock();if(notes!=null)Render();};tick.Start();
     }
     void AppendDraft(string value){
         if(string.IsNullOrWhiteSpace(value))return;
@@ -161,7 +293,7 @@ class Presenter : Window {
             w.Left=bounds.Left*t.M11;w.Top=bounds.Top*t.M22;w.Width=bounds.Width*t.M11;w.Height=bounds.Height*t.M22;
         }
         w.PreviewKeyDown+=Keys;
-        w.Closed+=(s,e)=>{if(audience){video.Close();video=null;output=null;live=null;blank=true;}else{stage=null;notes=null;}Render();};
+        w.Closed+=(s,e)=>{if(audience){video.Close();picture=Brushes.Black;video=null;output=null;live=null;blank=true;}else{stage=null;notes=null;}Render();};
         w.Show();return w;
     }
     void Stage(){if(stage==null)stage=Display(2,out notes,false);else stage.Close();Render();}
@@ -191,7 +323,7 @@ class Presenter : Window {
     void BackgroundVideo(){
         if(output==null){MessageBox.Show("Start output first with F5.");return;}
         var d=new OpenFileDialog {Filter="Background video|*.mp4;*.wmv;*.mov"};
-        if(d.ShowDialog()==true){video.Source=new Uri(d.FileName);video.Play();}
+        if(d.ShowDialog()==true){picture=Brushes.Black;Render();video.Source=new Uri(d.FileName);video.Play();}
     }
     string onAir="";
     int airIndex=-1;
@@ -203,7 +335,7 @@ class Presenter : Window {
         return new TextBlock{Text=text,FontSize=size,Foreground=Ink(color),FontWeight=FontWeights.SemiBold,Margin=new Thickness(6,7,6,7),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};
     }
     Button Btn(Panel p,string title,Action action,string fill="303949"){
-        var b=new Button{Content=title,Background=Ink(fill),Foreground=Ink(fill=="60E5C4"?"102A2D":"EDF3FD")};
+        var b=new Button{Content=title,Background=Ink(fill),Foreground=Ink(fill=="956E2B"?"FFFFFF":"EDF3FD")};
         b.Click+=(s,e)=>{try{action();}catch(Exception err){MessageBox.Show(err.Message);}};
         p.Children.Add(b);return b;
     }
@@ -219,11 +351,15 @@ class Presenter : Window {
         txt.TextWrapping=TextWrapping.Wrap;txt.TextAlignment=TextAlignment.Center;txt.Width=360;txt.Foreground=Brushes.White;
         return new Border{Height=height,Padding=new Thickness(12),Background=Ink("080C13"),CornerRadius=new CornerRadius(7),Child=new Viewbox{Child=txt,Stretch=Stretch.Uniform}};
     }
+    void Extra(DockPanel pane,Button tab){
+        Switch(false);editPane.Visibility=Visibility.Collapsed;editTab.Background=Ink("303949");pane.Visibility=Visibility.Visible;tab.Background=Ink("956E2B");
+    }
     void Switch(bool showBible){
+        showPane.Visibility=songs.Visibility=Visibility.Collapsed;showTab.Background=songTab.Background=Ink("303949");
         scripture.Visibility=showBible?Visibility.Visible:Visibility.Collapsed;
         editPane.Visibility=showBible?Visibility.Collapsed:Visibility.Visible;
-        editTab.Background=Ink(showBible?"303949":"245C68");
-        bibleTab.Background=Ink(showBible?"245C68":"303949");
+        editTab.Background=Ink(showBible?"303949":"956E2B");
+        bibleTab.Background=Ink(showBible?"956E2B":"303949");
     }
     void Take(){
         onAir=Current;airIndex=list.SelectedIndex;
@@ -236,14 +372,14 @@ class Presenter : Window {
         int a=running?airIndex:i;
         string active=running?onAir:Current;
         string next=a>=0&&a+1<slides.Length?slides[a+1]:"";
-        if(live!=null)live.Text=blank?"":active;
+        if(output!=null)output.Background=blank?Brushes.Black:picture; if(live!=null)live.Text=blank?"":active;
         if(video!=null)video.Visibility=blank?Visibility.Hidden:Visibility.Visible;
-        if(notes!=null)notes.Text=(blank?"BLACKOUT\n":"")+active+"\n\nNEXT\n"+next;
+        if(notes!=null)notes.Text=StageClock()+"\n"+stageMemo.Text+"\n"+(blank?"BLACKOUT\n":"")+active+"\n\nNEXT\n"+next;
         cue.Text=Current;
         program.Text=running&&!blank?active:"";
         nextCue.Text=next.Length==0?"End of service":next;
         flag.Text=running?(blank?"●   BLACKOUT":"●   LIVE"):"○   OFF AIR";
-        flag.Foreground=Ink(running?(blank?"FFC87F":"60E5C4"):"A3B3CA");
+        flag.Foreground=Ink(running?(blank?"FFC87F":"956E2B"):"A3B3CA");
         counter.Text="SELECTED     "+(i+1)+"  /  "+slides.Length;
         status.Text=running?"F5   Send selected       F8   Blackout       F9 / F10   Change live slide       Esc   Stop":"F5   Go live       F7   Stage       F9 / F10   Previous / next       Esc   Stop";
     }
@@ -270,7 +406,7 @@ class Presenter : Window {
         Func<string,string> chapter=x=>reference(x).Split(' ').Last().Split(':')[0];
         Action refresh=()=>{
             var query=search.Text.Trim();
-            results.ItemsSource=bible.Where(x=>query.Length>0?x.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0:book(x)==(string)books.SelectedItem&&chapter(x)==(string)chapters.SelectedItem).Take(300).ToArray();
+            results.ItemsSource=bible.Where(x=>query.Length>0?x.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0:book(x)==(string)books.SelectedItem&&chapter(x)==(string)chapters.SelectedItem).ToArray();
             if(results.Items.Count>0)results.ScrollIntoView(results.Items[0]);
         };
         chapters.SelectionChanged+=(s,e)=>{search.Clear();refresh();};
@@ -290,8 +426,8 @@ class Presenter : Window {
         };
         Btn(bar,"Add selected verses to draft",()=>{
             if(results.SelectedItems.Count==0)return;
-            AppendDraft(string.Join("\r\n\r\n",results.Items.Cast<string>().Where(x=>results.SelectedItems.Contains(x))));Switch(false);
-        },"245C68");
+            AppendDraft(string.Join("\r\n\r\n",results.Items.Cast<string>().Where(new System.Collections.Generic.HashSet<string>(results.SelectedItems.Cast<string>()).Contains)));Switch(false);
+        },"956E2B");
     }
     void Screenshot(){
         var panel=(FrameworkElement)Content;
@@ -313,7 +449,7 @@ class Presenter : Window {
 <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
 <Border Name='frame' Background='{TemplateBinding Background}' CornerRadius='6' BorderThickness='1' BorderBrush='Transparent'>
 <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
-<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='frame' Property='BorderBrush' Value='#83E7D6'/></Trigger>
+<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='frame' Property='BorderBrush' Value='#E8C887'/></Trigger>
 <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='frame' Property='BorderBrush' Value='White'/></Trigger>
 <Trigger Property='IsPressed' Value='True'><Setter Property='Opacity' Value='0.65'/></Trigger></ControlTemplate.Triggers>
 </ControlTemplate></Setter.Value></Setter></Style>
@@ -323,14 +459,14 @@ class Presenter : Window {
 <Border Name='card' CornerRadius='5' Background='#262F3E' Padding='7,9' Margin='2,2' BorderThickness='1' BorderBrush='Transparent'>
 <ContentPresenter/></Border>
 <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='card' Property='Background' Value='#354256'/></Trigger>
-<Trigger Property='IsSelected' Value='True'><Setter TargetName='card' Property='Background' Value='#1A4248'/><Setter TargetName='card' Property='BorderBrush' Value='#53CEBC'/></Trigger></ControlTemplate.Triggers>
+<Trigger Property='IsSelected' Value='True'><Setter TargetName='card' Property='Background' Value='#483A24'/><Setter TargetName='card' Property='BorderBrush' Value='#D1A65A'/></Trigger></ControlTemplate.Triggers>
 </ControlTemplate></Setter.Value></Setter></Style>
 <DataTemplate DataType='{x:Type sys:String}' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' xmlns:sys='clr-namespace:System;assembly=mscorlib'><TextBlock Text='{Binding}' TextWrapping='Wrap'/></DataTemplate>
 </ResourceDictionary>");
         var head=Place(root,new DockPanel{LastChildFill=false},Dock.Top);
-        Place(head,Label("COTF",21,"60E5C4"),Dock.Left);Place(head,Label("Screens",21),Dock.Left);
+        Place(head,Label("COTF",21,"E8C887"),Dock.Left);Place(head,Label("Screens",21),Dock.Left);
         Place(head,flag,Dock.Right);
-        Place(head,Label("WORSHIP PRESENTATION    /    0.4",11,"8499B7"),Dock.Right);
+        Place(head,Label("WORSHIP PRESENTATION    /    0.5",11,"8499B7"),Dock.Right);
         status.Foreground=Ink("A0B1CA");Place(root,status,Dock.Bottom);
         var grid=new Grid{Margin=new Thickness(7,0,7,0)};root.Children.Add(grid);
         foreach(int value in new[]{23,51,26})grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(value,GridUnitType.Star)});
@@ -338,16 +474,16 @@ class Presenter : Window {
         Place(left,Label("Service order",17),Dock.Top);
         var files=Row(left,2,Dock.Bottom);Btn(files,"Open files",Open);Btn(files,"Save as",Save);
         list.Margin=new Thickness(0);list.FontSize=14;ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);left.Children.Add(list);
-        var tabs=Row(mid,3);editTab=Btn(tabs,"Slides",()=>Switch(false));bibleTab=Btn(tabs,"Bible",()=>Switch(true));Btn(tabs,"OpenAI",()=>{Assistant();Switch(false);});
-        var work=new Grid();mid.Children.Add(work);work.Children.Add(editPane);work.Children.Add(scripture);
+        var tabs=Row(mid,5);editTab=Btn(tabs,"Slides",()=>Switch(false));songTab=Btn(tabs,"Songs",()=>Extra(songs,songTab));showTab=Btn(tabs,"Stage & media",()=>Extra(showPane,showTab));bibleTab=Btn(tabs,"Bible",()=>Switch(true));Btn(tabs,"OpenAI",()=>{Assistant();Switch(false);});
+        var work=new Grid();mid.Children.Add(work);work.Children.Add(editPane);work.Children.Add(scripture);work.Children.Add(songs);work.Children.Add(showPane);Songs();ShowTools();
         Bible();Switch(false);
-        counter.Foreground=Ink("80CFC4");Place(editPane,counter,Dock.Top);
+        counter.Foreground=Ink("E8C887");Place(editPane,counter,Dock.Top);
         Place(editPane,Monitor(cue,156),Dock.Top);
-        var apply=Row(editPane,2,Dock.Bottom);apply.Children.Add(dirtyLabel);Btn(apply,"Apply to service",Apply,"245C68");
+        var apply=Row(editPane,2,Dock.Bottom);apply.Children.Add(dirtyLabel);Btn(apply,"Apply to service",Apply,"956E2B");
         Place(editPane,Label("Slide editor     /     Leave a blank line between slides",12,"AABBD3"),Dock.Top);
         editor.FontSize=16;Place(editPane,editor,Dock.Top);
         Place(right,Label("Audience",17),Dock.Top);Place(right,Monitor(program,123),Dock.Top);
-        var take=Row(right,1);Btn(take,"▶   Send live    F5",Take,"60E5C4");
+        var take=Row(right,1);Btn(take,"▶   Send live    F5",Take,"956E2B");
         var moves=Row(right,2);Btn(moves,"‹   Previous",()=>Move(-1));Btn(moves,"Next   ›",()=>Move(1));
         var controls=Row(right,2,Dock.Bottom);Btn(controls,"Blackout",()=>{if(output!=null){blank=!blank;Render();}});Btn(controls,"Stop",Stop,"733D4B");
         var outputTools=Row(right,2,Dock.Bottom);Btn(outputTools,"Stage",Stage);Btn(outputTools,"Video",BackgroundVideo);
@@ -355,6 +491,6 @@ class Presenter : Window {
         editor.Text="Welcome\nSunday worship\n\nOpening prayer\n\nPraise & worship\n\nScripture reading\n\nMessage\n\nClosing prayer";
         editor.TextChanged+=(s,e)=>{dirty=true;dirtyLabel.Text="Draft changed";};
         list.SelectionChanged+=(s,e)=>Render();PreviewKeyDown+=Keys;
-        Closing+=(s,e)=>{if(!Discard())e.Cancel=true;else Stop();};Apply();
+        Closing+=(s,e)=>{if(!Discard()||!LeaveSong())e.Cancel=true;else Stop();};Apply();
     }
 }
