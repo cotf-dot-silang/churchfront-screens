@@ -37,6 +37,7 @@ class Presenter : Window {
             var p=new Presenter();if(!p.Title.StartsWith("COTF Screens"))return 10;
             p.editor.Text="Verse\r\nLine\r\n \r\nChorus\n\nEnd";
             p.Apply(); p.Move(1);p.Switch(true);p.Switch(false);
+            if(p.bible.Length<30000||!p.bible[0].StartsWith("Genesis 1:1"))return 14;
             var sample="<XMLBIBLE><BIBLEBOOK bname='Juan'><CHAPTER cnumber='3'><VERS vnumber='16'>Test <STYLE>text</STYLE><NOTE>skip</NOTE><BR/>here</VERS><VERS vnumber='17'>Next</VERS></CHAPTER></BIBLEBOOK></XMLBIBLE>";
             Func<string,string[]> read=x=>ReadBible(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(x)));
                         if(Lyrics("[Verse 1]\n[G]One\nTwo\n\n[Chorus]\nThree").Replace("\r","")!="One\nTwo\n\nThree")return 11;
@@ -54,7 +55,8 @@ class Presenter : Window {
             }finally{File.Delete(big);}
 p.bible=read(sample);
             if(p.bible.Length!=2||p.bible[0]!="Juan 3:16\r\nTest text here")return 2;
-            try{p.bible=read("<broken>");return 3;}catch(XmlException){}
+            try{p.bible=read("<XMLBIBLE><BIBLEBOOK>");return 3;}catch(XmlException){}
+            try{read("<wrong/>");return 16;}catch(InvalidDataException){}
             if(p.bible.Length!=2)return 4;
             if(ResponseText("{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Welcome\"}]}]}")!="Welcome")return 5;
             p.AppendDraft(p.bible[0]);if(p.Current!="Chorus"||Parse(p.editor.Text).Length!=4)return 6;
@@ -383,9 +385,18 @@ p.bible=read(sample);
         counter.Text="SELECTED     "+(i+1)+"  /  "+slides.Length;
         status.Text=running?"F5   Send selected       F8   Blackout       F9 / F10   Change live slide       Esc   Stop":"F5   Go live       F7   Stage       F9 / F10   Previous / next       Esc   Stop";
     }
+    public class BookData {public string name{get;set;}public string[][] chapters{get;set;}}
+    public class Volume {public BookData[] books{get;set;}}
+    static string[] KingJames(){
+        using(var s=typeof(Presenter).Assembly.GetManifestResourceStream("KJV.json"))
+        using(var input=new StreamReader(s)){
+            var source=new JavaScriptSerializer{MaxJsonLength=int.MaxValue}.Deserialize<Volume>(input.ReadToEnd());
+            return source.books.SelectMany(b=>b.chapters.SelectMany((c,i)=>c.Select((v,j)=>b.name+" "+(i+1)+":"+(j+1)+"\r\n"+v))).ToArray();
+        }
+    }
     void Bible(){
         var panel=scripture;
-        var import=Row(panel,2);
+        var import=Row(panel,3);
         var info=Label("Import a Zefania XML Bible",12,"AABDD4");
         import.Children.Add(info);
         var search=Place(panel,new TextBox{FontSize=15,Padding=new Thickness(9),ToolTip="Search by reference or words"},Dock.Top);
@@ -412,6 +423,13 @@ p.bible=read(sample);
         chapters.SelectionChanged+=(s,e)=>{search.Clear();refresh();};
         books.SelectionChanged+=(s,e)=>{chapters.ItemsSource=bible.Where(x=>book(x)==(string)books.SelectedItem).Select(chapter).Distinct().ToArray();chapters.SelectedIndex=0;};
         search.TextChanged+=(s,e)=>refresh();
+        var kjv=KingJames();
+        Action<string[],string> use=(data,name)=>{
+            bible=data;search.Clear();books.ItemsSource=bible.Select(book).Distinct().ToArray();books.SelectedIndex=0;
+            info.Text=name;refresh();
+        };
+        Btn(import,"KJV",()=>use(kjv,"King James Version"));
+        use(kjv,"King James Version");
         var load=Btn(import,"Import XML",()=>{});
         load.Click+=async(s,e)=>{
             var d=new OpenFileDialog{Filter="Zefania XML|*.xml"};
@@ -419,8 +437,7 @@ p.bible=read(sample);
             load.IsEnabled=false;string path=d.FileName;
             try{
                 var data=await System.Threading.Tasks.Task.Run(()=>{using(var f=File.OpenRead(path))return ReadBible(f);});
-                bible=data;search.Clear();books.ItemsSource=bible.Select(book).Distinct().ToArray();books.SelectedIndex=0;
-                info.Text=Path.GetFileName(path);refresh();
+                use(data,Path.GetFileName(path));
             }catch(Exception ex){MessageBox.Show(ex.Message);}
             finally{load.IsEnabled=true;}
         };
