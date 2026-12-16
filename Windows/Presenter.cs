@@ -41,7 +41,7 @@ class Presenter : Window {
             var sample="<XMLBIBLE><BIBLEBOOK bname='Juan'><CHAPTER cnumber='3'><VERS vnumber='16'>Test <STYLE>text</STYLE><NOTE>skip</NOTE><BR/>here</VERS><VERS vnumber='17'>Next</VERS></CHAPTER></BIBLEBOOK></XMLBIBLE>";
             Func<string,string[]> read=x=>ReadBible(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(x)));
                         if(Lyrics("[Verse 1]\n[G]One\nTwo\n\n[Chorus]\nThree").Replace("\r","")!="One\nTwo\n\nThree")return 11;
-            string big=Path.GetTempFileName();
+            string big=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()+".xml");
             try{
                 using(var writer=new StreamWriter(big)){
                     writer.Write("<XMLBIBLE>");
