@@ -15,7 +15,7 @@ using Screen = System.Windows.Forms.Screen;
 [assembly: System.Reflection.AssemblyTitle("COTF Screens")]
 [assembly: System.Reflection.AssemblyProduct("COTF Screens")]
 [assembly: System.Reflection.AssemblyCompany("COTF Silang")]
-[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
 class Presenter : Window {
     TextBox editor = new TextBox {AcceptsReturn=true,TextWrapping=TextWrapping.Wrap, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FontSize=19,Padding=new Thickness(12)};
     ListBox list = new ListBox {FontSize=17, Margin=new Thickness(8)};
@@ -31,6 +31,7 @@ class Presenter : Window {
         return Regex.Split(s.Trim(),@"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*").Select(x=>x.Trim()).Where(x=>x.Length>0).ToArray();
     }
     [STAThread] public static int Main(string[] args) {
+        if(args.Contains("--render")){new Presenter().Screenshot();return 0;}
         if(args.Contains("--test")) {
             try {
             var p=new Presenter();if(!p.Title.StartsWith("COTF Screens"))return 10;
@@ -85,41 +86,6 @@ class Presenter : Window {
     T Place<T>(DockPanel panel,T element,Dock side) where T:FrameworkElement{
         element.Margin=new Thickness(4);DockPanel.SetDock(element,side);panel.Children.Add(element);return element;
     }
-    void Bible(){
-        DockPanel panel;
-        var w=PanelWindow("Bible  /  Zefania XML",out panel);
-        var load=Place(panel,new Button{Content="Import Zefania XML",Height=32},Dock.Top);
-        var info=Place(panel,new TextBlock(),Dock.Top);
-        var search=Place(panel,new TextBox{FontSize=18},Dock.Top);
-        var add=Place(panel,new Button{Content="Append selected verses to draft • one slide per verse",Height=36},Dock.Bottom);
-        var results=Place(panel,new ListBox{SelectionMode=SelectionMode.Extended,FontSize=16},Dock.Top);
-        ScrollViewer.SetHorizontalScrollBarVisibility(results,ScrollBarVisibility.Disabled);
-        var template=new DataTemplate();
-        var block=new FrameworkElementFactory(typeof(TextBlock));
-        block.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding());
-        block.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);template.VisualTree=block;results.ItemTemplate=template;
-        Action refresh=()=>{
-            info.Text=bible.Length+" verses loaded   /   Search reference or words   /   First 300 matches   /   Shift for range";
-            results.ItemsSource=bible.Where(s=>s.IndexOf(search.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).Take(300).ToArray();
-        };
-        load.Click+=async(s,e)=>{
-            var d=new OpenFileDialog{Filter="Zefania XML|*.xml"};
-            if(d.ShowDialog(w)!=true)return;
-            load.IsEnabled=false;add.IsEnabled=false;info.Text="Reading Bible…";
-            string path=d.FileName;
-            try{
-                var data=await System.Threading.Tasks.Task.Run(()=>{using(var f=File.OpenRead(path))return ReadBible(f);});
-                bible=data;search.Clear();w.Title="COTF Screens  •  Bible  /  "+Path.GetFileName(path);
-            }catch(Exception ex){MessageBox.Show(ex.Message);}
-            finally{load.IsEnabled=true;add.IsEnabled=true;refresh();}
-        };
-        search.TextChanged+=(s,e)=>refresh();refresh();
-        add.Click+=(s,e)=>{
-            if(results.SelectedItems.Count==0)return;
-            AppendDraft(string.Join("\r\n\r\n",results.Items.Cast<string>().Where(x=>results.SelectedItems.Contains(x))));
-            w.Close();
-        };w.ShowDialog();
-    }
     static string ResponseText(string raw){
         var obj=new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(raw);
         var text=new System.Text.StringBuilder();
@@ -165,22 +131,15 @@ class Presenter : Window {
         }
     }
     void Apply(){
-        slides=Parse(editor.Text);
-        list.ItemsSource=slides.Select((s,i)=>(i+1)+"   "+s.Replace("\r","").Replace("\n"," / ")).ToArray();
+        dirtyLabel.Text="Order updated";slides=Parse(editor.Text);
+        list.ItemsSource=slides.Select((s,i)=>(i+1).ToString("00")+"   "+s.Split('\n')[0].Trim()).ToArray();
         list.SelectedIndex=slides.Length>0?0:-1;
         Render();
     }
     void Move(int d){
         if(slides.Length==0)return;
         list.SelectedIndex=Math.Max(0,Math.Min(slides.Length-1,list.SelectedIndex+d));
-        list.ScrollIntoView(list.SelectedItem);
-    }
-    void Render(){
-        int i=list.SelectedIndex;
-        if(live!=null)live.Text=blank?"":Current;
-        if(video!=null)video.Visibility=blank?Visibility.Hidden:Visibility.Visible;
-        if(notes!=null)notes.Text=(blank?"BLACKOUT\n":"")+Current+"\n\nNEXT\n"+(i>=0 && i+1<slides.Length?slides[i+1]:"—");
-        status.Text=(output==null?"OFF AIR":blank?"BLACKOUT":"LIVE")+"     "+(i+1)+" / "+slides.Length+"     •     F5 output    F7 stage    F8 blackout    F9/F10 previous/next    Esc stop";
+        list.ScrollIntoView(list.SelectedItem);if(output!=null){onAir=Current;airIndex=list.SelectedIndex;Render();}
     }
     Window Display(int index,out TextBlock label,bool audience) {
         var screens=Screen.AllScreens.OrderByDescending(s=>s.Primary).ToArray();
@@ -205,12 +164,11 @@ class Presenter : Window {
         w.Closed+=(s,e)=>{if(audience){video.Close();video=null;output=null;live=null;blank=true;}else{stage=null;notes=null;}Render();};
         w.Show();return w;
     }
-    void ShowLive(){if(output==null)output=Display(1,out live,true);blank=false;Render();}
     void Stage(){if(stage==null)stage=Display(2,out notes,false);else stage.Close();Render();}
     void Stop(){if(stage!=null)stage.Close();if(output!=null)output.Close();}
     void Keys(object sender,KeyEventArgs e){
         switch(e.Key){
-            case Key.F5:ShowLive();break;
+            case Key.F5:Take();break;
             case Key.F7:Stage();break;
             case Key.F8:blank=!blank;Render();break;
             case Key.F9:Move(-1);break;
@@ -235,35 +193,167 @@ class Presenter : Window {
         var d=new OpenFileDialog {Filter="Background video|*.mp4;*.wmv;*.mov"};
         if(d.ShowDialog()==true){video.Source=new Uri(d.FileName);video.Play();}
     }
-    WrapPanel tools=new WrapPanel();
-    void Add(string name,Action a){
-        var b=new Button {Content=name,Padding=new Thickness(12,8,12,8),Margin=new Thickness(3)};
-        b.Background=new SolidColorBrush(name=="Go live"?Color.FromRgb(70,225,199):name=="Stop"?Color.FromRgb(255,176,164):Color.FromRgb(37,54,80));
-        b.Foreground=name=="Go live"||name=="Stop"?Brushes.Black:Brushes.White;
-        b.BorderThickness=new Thickness(0);b.FontWeight=FontWeights.SemiBold;
-        b.Click+=(s,e)=>{try{a();}catch(Exception ex){MessageBox.Show(ex.Message);}};
-        tools.Children.Add(b);
+    string onAir="";
+    int airIndex=-1;
+    TextBlock cue=Label("",23),program=Label("",17),nextCue=Label("",15),counter=Label("",12),flag=Label("",12),dirtyLabel=Label("",12);
+    DockPanel editPane=new DockPanel(), scripture=new DockPanel();
+    Button editTab,bibleTab;
+    static Brush Ink(string hex){return (Brush)new BrushConverter().ConvertFromString("#"+hex);}
+    static TextBlock Label(string text,double size=13,string color="E6ECF5"){
+        return new TextBlock{Text=text,FontSize=size,Foreground=Ink(color),FontWeight=FontWeights.SemiBold,Margin=new Thickness(6,7,6,7),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};
+    }
+    Button Btn(Panel p,string title,Action action,string fill="303949"){
+        var b=new Button{Content=title,Background=Ink(fill),Foreground=Ink(fill=="60E5C4"?"102A2D":"EDF3FD")};
+        b.Click+=(s,e)=>{try{action();}catch(Exception err){MessageBox.Show(err.Message);}};
+        p.Children.Add(b);return b;
+    }
+    System.Windows.Controls.Primitives.UniformGrid Row(DockPanel host,int n,Dock side=Dock.Top){
+        return Place(host,new System.Windows.Controls.Primitives.UniformGrid{Columns=n,Rows=1},side);
+    }
+    DockPanel Section(Grid g,int index){
+        var p=new DockPanel{Margin=new Thickness(7)};
+        var card=new Border{Child=p,CornerRadius=new CornerRadius(10),Background=Ink("1A202C"),Margin=new Thickness(4)};
+        Grid.SetColumn(card,index);g.Children.Add(card);return p;
+    }
+    Border Monitor(TextBlock txt,double height){
+        txt.TextWrapping=TextWrapping.Wrap;txt.TextAlignment=TextAlignment.Center;txt.Width=360;txt.Foreground=Brushes.White;
+        return new Border{Height=height,Padding=new Thickness(12),Background=Ink("080C13"),CornerRadius=new CornerRadius(7),Child=new Viewbox{Child=txt,Stretch=Stretch.Uniform}};
+    }
+    void Switch(bool showBible){
+        scripture.Visibility=showBible?Visibility.Visible:Visibility.Collapsed;
+        editPane.Visibility=showBible?Visibility.Collapsed:Visibility.Visible;
+        editTab.Background=Ink(showBible?"303949":"245C68");
+        bibleTab.Background=Ink(showBible?"245C68":"303949");
+    }
+    void Take(){
+        onAir=Current;airIndex=list.SelectedIndex;
+        if(output==null)output=Display(1,out live,true);
+        blank=false;Render();
+    }
+    void Render(){
+        int i=list.SelectedIndex;
+        bool running=output!=null;
+        int a=running?airIndex:i;
+        string active=running?onAir:Current;
+        string next=a>=0&&a+1<slides.Length?slides[a+1]:"";
+        if(live!=null)live.Text=blank?"":active;
+        if(video!=null)video.Visibility=blank?Visibility.Hidden:Visibility.Visible;
+        if(notes!=null)notes.Text=(blank?"BLACKOUT\n":"")+active+"\n\nNEXT\n"+next;
+        cue.Text=Current;
+        program.Text=running&&!blank?active:"";
+        nextCue.Text=next.Length==0?"End of service":next;
+        flag.Text=running?(blank?"●   BLACKOUT":"●   LIVE"):"○   OFF AIR";
+        flag.Foreground=Ink(running?(blank?"FFC87F":"60E5C4"):"A3B3CA");
+        counter.Text="SELECTED     "+(i+1)+"  /  "+slides.Length;
+        status.Text=running?"F5   Send selected       F8   Blackout       F9 / F10   Change live slide       Esc   Stop":"F5   Go live       F7   Stage       F9 / F10   Previous / next       Esc   Stop";
+    }
+    void Bible(){
+        var panel=scripture;
+        var import=Row(panel,2);
+        var info=Label("Import a Zefania XML Bible",12,"AABDD4");
+        import.Children.Add(info);
+        var search=Place(panel,new TextBox{FontSize=15,Padding=new Thickness(9),ToolTip="Search by reference or words"},Dock.Top);
+        var bar=Row(panel,1,Dock.Bottom);
+        var columns=new Grid();
+        foreach(int weight in new[]{27,17,56})columns.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(weight,GridUnitType.Star)});
+        var boxes=new ListBox[3];
+        for(int i=0;i<3;i++){
+            var col=new DockPanel();Grid.SetColumn(col,i);columns.Children.Add(col);
+            Place(col,Label(new[]{"BOOK","CH.","VERSES"}[i],11,"92A8C2"),Dock.Top);
+            var box=new ListBox{FontSize=13};boxes[i]=box;
+            ScrollViewer.SetHorizontalScrollBarVisibility(box,ScrollBarVisibility.Disabled);col.Children.Add(box);
+        }
+        var books=boxes[0];var chapters=boxes[1];var results=boxes[2];results.SelectionMode=SelectionMode.Extended;
+        panel.Children.Add(columns);
+        Func<string,string> reference=x=>x.Split('\r')[0];
+        Func<string,string> book=x=>reference(x).Substring(0,reference(x).LastIndexOf(' '));
+        Func<string,string> chapter=x=>reference(x).Split(' ').Last().Split(':')[0];
+        Action refresh=()=>{
+            var query=search.Text.Trim();
+            results.ItemsSource=bible.Where(x=>query.Length>0?x.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0:book(x)==(string)books.SelectedItem&&chapter(x)==(string)chapters.SelectedItem).Take(300).ToArray();
+            if(results.Items.Count>0)results.ScrollIntoView(results.Items[0]);
+        };
+        chapters.SelectionChanged+=(s,e)=>{search.Clear();refresh();};
+        books.SelectionChanged+=(s,e)=>{chapters.ItemsSource=bible.Where(x=>book(x)==(string)books.SelectedItem).Select(chapter).Distinct().ToArray();chapters.SelectedIndex=0;};
+        search.TextChanged+=(s,e)=>refresh();
+        var load=Btn(import,"Import XML",()=>{});
+        load.Click+=async(s,e)=>{
+            var d=new OpenFileDialog{Filter="Zefania XML|*.xml"};
+            if(d.ShowDialog(this)!=true)return;
+            load.IsEnabled=false;string path=d.FileName;
+            try{
+                var data=await System.Threading.Tasks.Task.Run(()=>{using(var f=File.OpenRead(path))return ReadBible(f);});
+                bible=data;search.Clear();books.ItemsSource=bible.Select(book).Distinct().ToArray();books.SelectedIndex=0;
+                info.Text=Path.GetFileName(path);refresh();
+            }catch(Exception ex){MessageBox.Show(ex.Message);}
+            finally{load.IsEnabled=true;}
+        };
+        Btn(bar,"Add selected verses to draft",()=>{
+            if(results.SelectedItems.Count==0)return;
+            AppendDraft(string.Join("\r\n\r\n",results.Items.Cast<string>().Where(x=>results.SelectedItems.Contains(x))));Switch(false);
+        },"245C68");
+    }
+    void Screenshot(){
+        var panel=(FrameworkElement)Content;
+        panel.Measure(new Size(1080,650));panel.Arrange(new Rect(0,0,1080,650));panel.UpdateLayout();
+        var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap(1080,650,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(panel);
+        var enc=new System.Windows.Media.Imaging.JpegBitmapEncoder{QualityLevel=82};
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using(var f=File.Create("preview.jpg"))enc.Save(f);
     }
     Presenter(){
-        Title="COTF Screens  •  Worship Presentation";Width=1100;Height=700;
-        Background=new SolidColorBrush(Color.FromRgb(15,27,48));
-        var root=new DockPanel {Margin=new Thickness(14)}; Content=root;
-        var mint=new SolidColorBrush(Color.FromRgb(70,225,199));
-        var header=Place(root,new DockPanel{LastChildFill=false},Dock.Top);
-        Place(header,new TextBlock{Text="COTF",FontSize=27,FontWeight=FontWeights.Bold,Foreground=mint},Dock.Left);
-        Place(header,new TextBlock{Text="Screens",FontSize=27,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White},Dock.Left);
-        Place(header,new TextBlock{Text="WORSHIP PRESENTATION     /     PREVIEW 0.3",Foreground=Brushes.LightBlue,VerticalAlignment=VerticalAlignment.Center},Dock.Right);
-        DockPanel.SetDock(tools,Dock.Top);root.Children.Add(tools);
-        DockPanel.SetDock(status,Dock.Bottom);root.Children.Add(status);
-        var hint=new TextBlock {Text="Separate slides with a blank line. Apply rebuilds the playlist from slide 1. Selecting a slide changes live output.",Foreground=Brushes.LightBlue,Margin=new Thickness(10)};
-        DockPanel.SetDock(hint,Dock.Top);root.Children.Add(hint);
-        var body=new System.Windows.Controls.Primitives.UniformGrid {Columns=2};root.Children.Add(body);
-        body.Children.Add(editor);body.Children.Add(list);
-        Add("Open text files",Open);Add("Save as",Save);Add("Apply",Apply);Add("Previous",()=>Move(-1));Add("Next",()=>Move(1));
-        Add("Bible",Bible);Add("OpenAI",Assistant);
-        Add("Go live",ShowLive);Add("Blackout",()=>{blank=!blank;Render();});Add("Stage",Stage);Add("Video",BackgroundVideo);Add("Stop",Stop);
-        editor.Text="Welcome\n\nVerse 1\nType your lyrics here\n\nChorus\nType your chorus here";
-        editor.TextChanged+=(s,e)=>dirty=true;
+        Title="COTF Screens   •   Worship Presentation";Width=1190;Height=755;MinWidth=960;MinHeight=630;
+        Background=Ink("10141D");FontFamily=new FontFamily("Segoe UI");
+        var root=new DockPanel{Background=Background};Content=root;
+        root.Resources=(ResourceDictionary)System.Windows.Markup.XamlReader.Parse(@"
+<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>
+<Style TargetType='Button'>
+<Setter Property='Height' Value='34'/><Setter Property='Margin' Value='3'/><Setter Property='FontWeight' Value='SemiBold'/>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
+<Border Name='frame' Background='{TemplateBinding Background}' CornerRadius='6' BorderThickness='1' BorderBrush='Transparent'>
+<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='frame' Property='BorderBrush' Value='#83E7D6'/></Trigger>
+<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='frame' Property='BorderBrush' Value='White'/></Trigger>
+<Trigger Property='IsPressed' Value='True'><Setter Property='Opacity' Value='0.65'/></Trigger></ControlTemplate.Triggers>
+</ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType='TextBox'><Setter Property='Background' Value='#101620'/><Setter Property='Foreground' Value='#EBF0FA'/><Setter Property='CaretBrush' Value='White'/><Setter Property='BorderBrush' Value='#334256'/></Style>
+<Style TargetType='ListBox'><Setter Property='Background' Value='Transparent'/><Setter Property='BorderThickness' Value='0'/><Setter Property='Foreground' Value='#DAE4F2'/></Style>
+<Style TargetType='ListBoxItem'><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ListBoxItem'>
+<Border Name='card' CornerRadius='5' Background='#262F3E' Padding='7,9' Margin='2,2' BorderThickness='1' BorderBrush='Transparent'>
+<ContentPresenter/></Border>
+<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='card' Property='Background' Value='#354256'/></Trigger>
+<Trigger Property='IsSelected' Value='True'><Setter TargetName='card' Property='Background' Value='#1A4248'/><Setter TargetName='card' Property='BorderBrush' Value='#53CEBC'/></Trigger></ControlTemplate.Triggers>
+</ControlTemplate></Setter.Value></Setter></Style>
+<DataTemplate DataType='{x:Type sys:String}' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' xmlns:sys='clr-namespace:System;assembly=mscorlib'><TextBlock Text='{Binding}' TextWrapping='Wrap'/></DataTemplate>
+</ResourceDictionary>");
+        var head=Place(root,new DockPanel{LastChildFill=false},Dock.Top);
+        Place(head,Label("COTF",21,"60E5C4"),Dock.Left);Place(head,Label("Screens",21),Dock.Left);
+        Place(head,flag,Dock.Right);
+        Place(head,Label("WORSHIP PRESENTATION    /    0.4",11,"8499B7"),Dock.Right);
+        status.Foreground=Ink("A0B1CA");Place(root,status,Dock.Bottom);
+        var grid=new Grid{Margin=new Thickness(7,0,7,0)};root.Children.Add(grid);
+        foreach(int value in new[]{23,51,26})grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(value,GridUnitType.Star)});
+        var left=Section(grid,0);var mid=Section(grid,1);var right=Section(grid,2);
+        Place(left,Label("Service order",17),Dock.Top);
+        var files=Row(left,2,Dock.Bottom);Btn(files,"Open files",Open);Btn(files,"Save as",Save);
+        list.Margin=new Thickness(0);list.FontSize=14;ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);left.Children.Add(list);
+        var tabs=Row(mid,3);editTab=Btn(tabs,"Slides",()=>Switch(false));bibleTab=Btn(tabs,"Bible",()=>Switch(true));Btn(tabs,"OpenAI",()=>{Assistant();Switch(false);});
+        var work=new Grid();mid.Children.Add(work);work.Children.Add(editPane);work.Children.Add(scripture);
+        Bible();Switch(false);
+        counter.Foreground=Ink("80CFC4");Place(editPane,counter,Dock.Top);
+        Place(editPane,Monitor(cue,156),Dock.Top);
+        var apply=Row(editPane,2,Dock.Bottom);apply.Children.Add(dirtyLabel);Btn(apply,"Apply to service",Apply,"245C68");
+        Place(editPane,Label("Slide editor     /     Leave a blank line between slides",12,"AABBD3"),Dock.Top);
+        editor.FontSize=16;Place(editPane,editor,Dock.Top);
+        Place(right,Label("Audience",17),Dock.Top);Place(right,Monitor(program,123),Dock.Top);
+        var take=Row(right,1);Btn(take,"▶   Send live    F5",Take,"60E5C4");
+        var moves=Row(right,2);Btn(moves,"‹   Previous",()=>Move(-1));Btn(moves,"Next   ›",()=>Move(1));
+        var controls=Row(right,2,Dock.Bottom);Btn(controls,"Blackout",()=>{if(output!=null){blank=!blank;Render();}});Btn(controls,"Stop",Stop,"733D4B");
+        var outputTools=Row(right,2,Dock.Bottom);Btn(outputTools,"Stage",Stage);Btn(outputTools,"Video",BackgroundVideo);
+        Place(right,Label("UP NEXT",12,"9EAFC6"),Dock.Top);right.Children.Add(Monitor(nextCue,92));
+        editor.Text="Welcome\nSunday worship\n\nOpening prayer\n\nPraise & worship\n\nScripture reading\n\nMessage\n\nClosing prayer";
+        editor.TextChanged+=(s,e)=>{dirty=true;dirtyLabel.Text="Draft changed";};
         list.SelectionChanged+=(s,e)=>Render();PreviewKeyDown+=Keys;
         Closing+=(s,e)=>{if(!Discard())e.Cancel=true;else Stop();};Apply();
     }
