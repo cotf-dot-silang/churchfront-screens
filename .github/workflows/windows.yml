@@ -32,9 +32,13 @@ jobs:
           $g.Dispose()
           $image.Dispose()
           $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-          & "$fx\csc.exe" /nologo /win32icon:COTF.ico /target:winexe /platform:x64 /out:COTFScreens.exe "/lib:$fx\WPF" /r:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Xml.dll,System.Web.Extensions.dll Windows\Presenter.cs
+          & "$fx\csc.exe" /nologo /resource:Resources/Bibles/KJV.json,KJV.json /win32icon:COTF.ico /target:winexe /platform:x64 /out:COTFScreens.exe "/lib:$fx\WPF" /r:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Xml.dll,System.Web.Extensions.dll Windows\Presenter.cs
           if ($LASTEXITCODE) { throw 'C# build failed' }
-          if ((Start-Process .\COTFScreens.exe --test -Wait -PassThru).ExitCode) { throw 'Slide test failed' }
+          $test = Start-Process .\COTFScreens.exe --test -Wait -PassThru
+          if ($test.ExitCode) {
+            if (Test-Path "$env:TEMP/Screens-test.log") { Get-Content "$env:TEMP/Screens-test.log" }
+            throw "Smoke test failed with code $($test.ExitCode)"
+          }
       - name: Render operator view
         shell: pwsh
         run: |
