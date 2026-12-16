@@ -50,7 +50,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'WiX setup failed' }
           @'
           <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-            <Package Name="COTF Screens" Manufacturer="COTF Silang" Version="0.5.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
+            <Package Name="COTF Screens" Manufacturer="COTF Silang" Version="0.6.0" UpgradeCode="B6247052-A7F9-40D3-9B8F-B68F60E3B8C2" Scope="perMachine">
               <MajorUpgrade DowngradeErrorMessage="A newer version is installed." />
               <Icon Id="Brand.ico" SourceFile="COTF.ico"/>
               <Property Id="ARPPRODUCTICON" Value="Brand.ico"/>
